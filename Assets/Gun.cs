@@ -7,6 +7,7 @@ public class Gun : MonoBehaviour
     [SerializeField] private Camera mainCamera;
     [SerializeField] private SpriteRenderer spriteRenderer;
     [SerializeField] private ParticleSystem muzzleParticles;
+    [SerializeField] private UnityEngine.Rendering.Universal.Light2D chargeLight;
 
     [Header("Charge Settings")]
     [SerializeField] private float maxChargeTime = 2f;
@@ -27,11 +28,14 @@ public class Gun : MonoBehaviour
         new Vector2(6f, 8f),   // Stage 3: Min 6, Max 8
         new Vector2(8f, 12f)   // Stage 4: Min 8, Max 12
     };
-    
+
+    [Header("Light Settings")]
+    [SerializeField] private float[] chargeLightIntensities = { 1f, 2f, 3f, 4f }; // 4 light intensities for each stage
 
     private float chargeStartTime;
     private bool isCharging;
     private int currentChargeStage;
+    private WaveType pendingWaveType; // Store which wave type to shoot
     private float recoilRotation;
     private Vector3 recoilOffset;
     private Vector3 originalPosition;
@@ -63,19 +67,38 @@ public class Gun : MonoBehaviour
         {
             firePointOriginalLocalPos = firePoint.localPosition;
         }
+
+        // Initialize charge light to off
+        if (chargeLight != null)
+        {
+            chargeLight.intensity = 0f;
+        }
     }
 
     void Update()
     {
         RotateTowardMouse();
 
-        // Start charging when mouse button is pressed
+        // Start charging when left mouse button is pressed (Constructive wave)
         if (Input.GetMouseButtonDown(0))
         {
             isCharging = true;
             chargeStartTime = Time.time;
             currentChargeStage = 0;
+            pendingWaveType = WaveType.Constructive; // Left click = Con wave
             UpdateChargeSprite();
+            UpdateChargeLight();
+        }
+
+        // Start charging when right mouse button is pressed (Destructive wave)
+        if (Input.GetMouseButtonDown(1))
+        {
+            isCharging = true;
+            chargeStartTime = Time.time;
+            currentChargeStage = 0;
+            pendingWaveType = WaveType.Destructive; // Right click = De wave
+            UpdateChargeSprite();
+            UpdateChargeLight();
         }
 
         // Update charge level while holding
@@ -89,16 +112,28 @@ public class Gun : MonoBehaviour
             {
                 currentChargeStage = newStage;
                 UpdateChargeSprite();
+                UpdateChargeLight();
             }
         }
 
-        // Shoot when mouse button is released
-        if (Input.GetMouseButtonUp(0) && isCharging)
+        // Shoot when left mouse button is released
+        if (Input.GetMouseButtonUp(0) && isCharging && pendingWaveType == WaveType.Constructive)
         {
             float chargeTime = Time.time - chargeStartTime;
             Shoot(chargeTime);
             isCharging = false;
             ResetToDefaultSprite();
+            TurnOffChargeLight();
+        }
+
+        // Shoot when right mouse button is released
+        if (Input.GetMouseButtonUp(1) && isCharging && pendingWaveType == WaveType.Destructive)
+        {
+            float chargeTime = Time.time - chargeStartTime;
+            Shoot(chargeTime);
+            isCharging = false;
+            ResetToDefaultSprite();
+            TurnOffChargeLight();
         }
 
         // Recover from recoil rotation
@@ -179,12 +214,13 @@ public class Gun : MonoBehaviour
 
             GameObject waveObject = Instantiate(wavePrefab, spawnPosition, spawnRotation);
 
-            // Set the amplitude and wavelength on the spawned wave
+            // Set the amplitude, wavelength, and wave type on the spawned wave
             Wave wave = waveObject.GetComponent<Wave>();
             if (wave != null)
             {
                 wave.SetAmplitude(amplitude);
                 wave.SetWavelength(wavelength);
+                wave.SetWaveType(pendingWaveType);
             }
 
             // Apply recoil based on charge stage
@@ -266,6 +302,22 @@ public class Gun : MonoBehaviour
         if (spriteRenderer != null && chargeSprites != null && chargeSprites.Length > 0)
         {
             spriteRenderer.sprite = chargeSprites[0];
+        }
+    }
+
+    private void UpdateChargeLight()
+    {
+        if (chargeLight != null && chargeLightIntensities.Length > currentChargeStage)
+        {
+            chargeLight.intensity = chargeLightIntensities[currentChargeStage];
+        }
+    }
+
+    private void TurnOffChargeLight()
+    {
+        if (chargeLight != null)
+        {
+            chargeLight.intensity = 0f;
         }
     }
 }

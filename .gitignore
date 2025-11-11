@@ -1,5 +1,9 @@
 # This .gitignore file should be placed at the root of your Unity project directory
 
+# Unwanted assets
+/[Aa]ssets/TilePalettes
+/[Aa]ssets/External
+
 # Unity generated files
 [Ll]ibrary/
 [Tt]emp/

@@ -1,9 +1,44 @@
 using UnityEngine;
+using System.Collections.Generic;
+
+public enum WaveType
+{
+    Constructive, // Con wave
+    Destructive   // De wave
+}
 
 public class Wave : MonoBehaviour
 {
     [SerializeField] private float dx = 10f;
     [SerializeField] private float amplitude = 5f;
+    [SerializeField] private float raycastDistance = 0.5f; // How far ahead to check for walls
+    [SerializeField] private float frequency = 2f; // Frequency of oscillation (waves per second)
+    private Transform waveChild; // Reference to the visual Wave child
+    private TrailRenderer waveChildTrailRenderer; // Reference to the wave child's trail renderer
+
+    [Header("Wave Type")]
+    [SerializeField] private WaveType waveType = WaveType.Constructive;
+
+    [Header("Interference Settings")]
+    [SerializeField] private float overlapDetectionRadius = 1.5f; // Overlap circle radius
+    [SerializeField] private Color constructiveColor = Color.green;
+    [SerializeField] private Color destructiveColor = Color.red;
+    [SerializeField] private Color conWaveColor = Color.cyan;
+    [SerializeField] private Color deWaveColor = Color.magenta;
+
+    private float startTime;
+    private LayerMask wallLayerMask;
+
+    // Interference state
+    private static List<Wave> allWaves = new List<Wave>();
+    private bool isInterferingNow = false;
+    private float interferenceStartTime;
+    [SerializeField] private float interferenceDuration = 1f;
+    [SerializeField] private float interferenceSlowSpeed = 2f; // Speed during interference
+    private float targetAmplitude;
+    private float startAmplitude;
+    private Color interferenceColor;
+    private float originalSpeed; // Store original dx value
 
     // Method to set amplitude when spawned
     public void SetAmplitude(float newAmplitude)
@@ -15,23 +50,284 @@ public class Wave : MonoBehaviour
     public void SetWavelength(float newDx)
     {
         dx = newDx;
+        originalSpeed = newDx; // Store original speed
     }
 
-    // Start is called once before the first execution of Update after the MonoBehaviour is created
+    // Method to set wave type when spawned
+    public void SetWaveType(WaveType type)
+    {
+        waveType = type;
+        UpdateTrailColorForWaveType();
+    }
+
     void Start()
     {
+        // Auto-find the wave child if not assigned
+        if (waveChild == null && transform.childCount > 0)
+        {
+            waveChild = transform.GetChild(0);
+        }
 
+        // Get the wave child's trail renderer
+        if (waveChild != null)
+        {
+            waveChildTrailRenderer = waveChild.GetComponent<TrailRenderer>();
+        }
+
+        // Set up the wall layer mask
+        wallLayerMask = LayerMask.GetMask("Walls");
+
+        startTime = Time.time;
+
+        // Store original speed if not already set
+        if (originalSpeed == 0f)
+        {
+            originalSpeed = dx;
+        }
+
+        // Register this wave in the global list
+        if (!allWaves.Contains(this))
+        {
+            allWaves.Add(this);
+        }
+
+        // Set initial trail color based on wave type
+        UpdateTrailColorForWaveType();
     }
 
-    // Update is called once per frame
+    void OnDestroy()
+    {
+        // Unregister this wave from the global list
+        allWaves.Remove(this);
+    }
+
     void Update()
     {
-        Move();
+        CheckForWallAhead();
+        MoveRoot();
+        CheckForInterference();
+        UpdateInterferenceAnimation();
+
+        if (waveChild != null)
+        {
+            OscillateWaveChild();
+        }
     }
 
-    private void Move() {
-        transform.Translate(Vector3.right * dx * Time.deltaTime, Space.Self);
-        float yOffset = Mathf.Sin(Time.time * dx) * amplitude * Time.deltaTime;
-        transform.Translate(Vector3.up * yOffset, Space.Self);
+    private void CheckForWallAhead()
+    {
+        // Use wave child's position for more accurate collision detection (accounts for oscillation)
+        Vector2 raycastOrigin = waveChild != null ? waveChild.position : transform.position;
+        Vector2 direction = transform.right;
+        RaycastHit2D hit = Physics2D.Raycast(raycastOrigin, direction, raycastDistance, wallLayerMask);
+
+        if (hit.collider != null)
+        {
+            Debug.Log($"Raycast hit wall: {hit.collider.gameObject.name}");
+
+            // Calculate reflection
+            Vector2 normal = hit.normal;
+            Vector2 reflectedDirection = Vector2.Reflect(direction, normal);
+
+            // Calculate angle
+            float angle = Mathf.Atan2(reflectedDirection.y, reflectedDirection.x) * Mathf.Rad2Deg;
+
+            // Update rotation
+            transform.rotation = Quaternion.Euler(0f, 0f, angle);
+
+            // Position the wave slightly away from the wall to prevent penetration
+            float offset = 0.1f;
+            transform.position = hit.point + normal * offset;
+
+            // Restart the trail after a brief delay
+        }
     }
+
+    private void MoveRoot()
+    {
+        // WaveRoot moves straight to the right (in local space) using transform
+        transform.Translate(transform.right * dx * Time.deltaTime, Space.World);
+    }
+
+    private void OscillateWaveChild()
+    {
+        // Calculate wave motion using time for smooth oscillation
+        float timeSinceStart = Time.time - startTime;
+
+        // Use angular frequency (2 * PI * frequency) for proper sine wave
+        float angularFrequency = 2f * Mathf.PI * frequency;
+
+        // Vertical oscillation (local Y position)
+        float yOffset = Mathf.Sin(timeSinceStart * angularFrequency) * amplitude;
+
+        // Set the child's local position (oscillates up and down)
+        waveChild.localPosition = new Vector3(0f, yOffset, 0f);
+    }
+
+    private void CheckForInterference()
+    {
+        // Skip if already interfering
+        if (isInterferingNow)
+            return;
+
+        // Check all other waves for overlap
+        foreach (Wave otherWave in allWaves)
+        {
+            if (otherWave == this || otherWave == null)
+                continue;
+
+            // Skip if the other wave is already interfering
+            if (otherWave.isInterferingNow)
+                continue;
+
+            // Calculate distance between waves
+            float distance = Vector3.Distance(transform.position, otherWave.transform.position);
+
+            // Check if waves overlap (within detection radius)
+            if (distance <= overlapDetectionRadius)
+            {
+                // Apply interference
+                ApplyInterference(otherWave);
+                break; // Only process one interference at a time
+            }
+        }
+    }
+
+    private void ApplyInterference(Wave otherWave)
+    {
+        bool sameType = (waveType == otherWave.waveType);
+
+        if (sameType)
+        {
+            // CONSTRUCTIVE INTERFERENCE: Same type waves combine
+            // The newer wave (shot last) survives and absorbs the older wave
+            float totalAmplitude = amplitude + otherWave.amplitude;
+
+            // Determine which wave is newer based on start time
+            bool thisIsNewer = startTime > otherWave.startTime;
+
+            if (thisIsNewer)
+            {
+                // This wave is newer - it absorbs the other wave
+                StartInterference(totalAmplitude, constructiveColor);
+                otherWave.StartInterference(0f, constructiveColor);
+                Debug.Log($"Constructive interference! Newer wave absorbs older. Total amplitude: {totalAmplitude}");
+            }
+            else
+            {
+                // Other wave is newer - it absorbs this wave
+                otherWave.StartInterference(totalAmplitude, constructiveColor);
+                StartInterference(0f, constructiveColor);
+                Debug.Log($"Constructive interference! Newer wave absorbs older. Total amplitude: {totalAmplitude}");
+            }
+        }
+        else
+        {
+            // DESTRUCTIVE INTERFERENCE: Opposite waves cancel
+            // De-wave shrinks to zero, Con-wave loses De-wave's amplitude
+
+            Wave conWave = (waveType == WaveType.Constructive) ? this : otherWave;
+            Wave deWave = (waveType == WaveType.Destructive) ? this : otherWave;
+
+            float newConAmplitude = conWave.amplitude - deWave.amplitude;
+
+            if (newConAmplitude <= 0f)
+            {
+                // De-wave completely cancels Con-wave
+                conWave.StartInterference(0f, destructiveColor);
+                deWave.StartInterference(0f, destructiveColor);
+                Debug.Log($"Destructive interference! Both waves cancelled out");
+            }
+            else
+            {
+                // Con-wave reduced, De-wave destroyed
+                conWave.StartInterference(newConAmplitude, destructiveColor);
+                deWave.StartInterference(0f, destructiveColor);
+                Debug.Log($"Destructive interference! Con wave reduced to {newConAmplitude}");
+            }
+        }
+    }
+
+    private void StartInterference(float targetAmp, Color color)
+    {
+        isInterferingNow = true;
+        interferenceStartTime = Time.time;
+        startAmplitude = amplitude;
+        targetAmplitude = targetAmp;
+        interferenceColor = color;
+
+        // Set trail gradient immediately
+        SetTrailGradient(color);
+    }
+
+    private void UpdateInterferenceAnimation()
+    {
+        if (!isInterferingNow)
+            return;
+
+        float elapsedTime = Time.time - interferenceStartTime;
+        float t = Mathf.Clamp01(elapsedTime / interferenceDuration);
+
+        // Smoothly interpolate amplitude over 1 second
+        amplitude = Mathf.Lerp(startAmplitude, targetAmplitude, t);
+
+        // Smoothly interpolate speed: slow down to interferenceSlowSpeed, then speed back up
+        // First half: slow down from original to slow speed
+        // Second half: speed back up from slow speed to original
+        if (t < 0.5f)
+        {
+            // First half: slow down (t goes 0 to 0.5, remap to 0 to 1)
+            float slowDownT = t * 2f;
+            dx = Mathf.Lerp(originalSpeed, interferenceSlowSpeed, slowDownT);
+        }
+        else
+        {
+            // Second half: speed back up (t goes 0.5 to 1, remap to 0 to 1)
+            float speedUpT = (t - 0.5f) * 2f;
+            dx = Mathf.Lerp(interferenceSlowSpeed, originalSpeed, speedUpT);
+        }
+
+        // When animation is complete
+        if (t >= 1f)
+        {
+            isInterferingNow = false;
+            dx = originalSpeed; // Ensure we're back to original speed
+
+            // If amplitude reached zero, destroy this wave
+            if (targetAmplitude <= 0f)
+            {
+                Debug.Log($"Wave interference complete - destroying wave");
+                Destroy(gameObject);
+            }
+            else
+            {
+                // Return to normal wave type color
+                UpdateTrailColorForWaveType();
+            }
+        }
+    }
+
+    private void UpdateTrailColorForWaveType()
+    {
+        if (waveChildTrailRenderer == null)
+            return;
+
+        Color color = (waveType == WaveType.Constructive) ? conWaveColor : deWaveColor;
+        SetTrailGradient(color);
+    }
+
+    private void SetTrailGradient(Color color)
+    {
+        if (waveChildTrailRenderer == null)
+            return;
+
+        // Create gradient that starts with full color and fades to alpha 0
+        Gradient gradient = new Gradient();
+        gradient.SetKeys(
+            new GradientColorKey[] { new GradientColorKey(color, 0.0f), new GradientColorKey(color, 1.0f) },
+            new GradientAlphaKey[] { new GradientAlphaKey(1.0f, 0.0f), new GradientAlphaKey(0.0f, 1.0f) }
+        );
+        waveChildTrailRenderer.colorGradient = gradient;
+    }
+
 }
