@@ -28,6 +28,7 @@ public class Wave : MonoBehaviour
 
     private float startTime;
     private LayerMask wallLayerMask;
+    private Vector2 previousPosition; // Track previous frame position for swept collision
 
     // Interference state
     private static List<Wave> allWaves = new List<Wave>();
@@ -93,6 +94,11 @@ public class Wave : MonoBehaviour
 
         // Set initial trail color based on wave type
         UpdateTrailColorForWaveType();
+
+        // Initialize previous position
+        previousPosition = transform.position;
+
+        transform.Find("EntranceEffect").SetParent(null);
     }
 
     void OnDestroy()
@@ -103,8 +109,9 @@ public class Wave : MonoBehaviour
 
     void Update()
     {
-        CheckForWallAhead();
+        // Store position before moving, then check collisions after
         MoveRoot();
+        CheckForWallAhead();
         CheckForInterference();
         UpdateInterferenceAnimation();
 
@@ -116,31 +123,50 @@ public class Wave : MonoBehaviour
 
     private void CheckForWallAhead()
     {
-        // Use wave child's position for more accurate collision detection (accounts for oscillation)
-        Vector2 raycastOrigin = waveChild != null ? waveChild.position : transform.position;
-        Vector2 direction = transform.right;
-        RaycastHit2D hit = Physics2D.Raycast(raycastOrigin, direction, raycastDistance, wallLayerMask);
+        // SWEPT COLLISION: Cast from previous position to current position
+        // This catches walls even if we moved through them in a single frame
+        Vector2 currentPos = transform.position;
+        Vector2 movementVector = currentPos - previousPosition;
+        float movementDistance = movementVector.magnitude;
 
-        if (hit.collider != null)
+        // If we moved this frame, check for walls along the path
+        if (movementDistance > 0.001f)
         {
-            Debug.Log($"Raycast hit wall: {hit.collider.gameObject.name}");
+            Vector2 movementDirection = movementVector.normalized;
 
-            // Calculate reflection
-            Vector2 normal = hit.normal;
-            Vector2 reflectedDirection = Vector2.Reflect(direction, normal);
+            // Raycast along the movement path
+            RaycastHit2D hit = Physics2D.Raycast(previousPosition, movementDirection, movementDistance + raycastDistance, wallLayerMask);
 
-            // Calculate angle
-            float angle = Mathf.Atan2(reflectedDirection.y, reflectedDirection.x) * Mathf.Rad2Deg;
+            if (hit.collider != null)
+            {
+                // Verify we're hitting from the correct side
+                float dotProduct = Vector2.Dot(movementDirection, hit.normal);
 
-            // Update rotation
-            transform.rotation = Quaternion.Euler(0f, 0f, angle);
+                // Only reflect if approaching the wall (dot product negative)
+                if (dotProduct < -0.01f)
+                {
+                    Debug.Log($"Wave bounced off {hit.collider.gameObject.name}, dot: {dotProduct:F3}");
 
-            // Position the wave slightly away from the wall to prevent penetration
-            float offset = 0.1f;
-            transform.position = hit.point + normal * offset;
+                    // Calculate reflection based on our actual movement direction
+                    Vector2 normal = hit.normal;
+                    Vector2 reflectedDirection = Vector2.Reflect(movementDirection, normal);
 
-            // Restart the trail after a brief delay
+                    // Update rotation to match reflected direction
+                    float angle = Mathf.Atan2(reflectedDirection.y, reflectedDirection.x) * Mathf.Rad2Deg;
+                    transform.rotation = Quaternion.Euler(0f, 0f, angle);
+
+                    // Position at the hit point, offset away from wall
+                    float offset = 0.2f;
+                    transform.position = hit.point + normal * offset;
+
+                    // Update previous position to prevent double-bouncing
+                    previousPosition = transform.position;
+                }
+            }
         }
+
+        // Also store position for next frame
+        previousPosition = transform.position;
     }
 
     private void MoveRoot()
@@ -328,6 +354,70 @@ public class Wave : MonoBehaviour
             new GradientAlphaKey[] { new GradientAlphaKey(1.0f, 0.0f), new GradientAlphaKey(0.0f, 1.0f) }
         );
         waveChildTrailRenderer.colorGradient = gradient;
+    }
+
+    void OnDrawGizmos()
+    {
+        Vector2 currentPos = transform.position;
+        Vector2 direction = transform.right;
+
+        // Draw previous position to current position (swept path in magenta)
+        if (Application.isPlaying && previousPosition != Vector2.zero)
+        {
+            Gizmos.color = Color.magenta;
+            Gizmos.DrawLine(previousPosition, currentPos);
+            Gizmos.DrawWireSphere(previousPosition, 0.08f);
+        }
+
+        // Draw the current forward direction (blue)
+        Gizmos.color = Color.blue;
+        Gizmos.DrawLine(currentPos, currentPos + direction * raycastDistance);
+        Gizmos.DrawWireSphere(currentPos + direction * raycastDistance, 0.1f);
+
+        // Perform the swept raycast like in CheckForWallAhead
+        LayerMask wallMask = LayerMask.GetMask("Walls");
+
+        if (Application.isPlaying && previousPosition != Vector2.zero)
+        {
+            Vector2 movementVector = currentPos - previousPosition;
+            float movementDistance = movementVector.magnitude;
+
+            if (movementDistance > 0.001f)
+            {
+                Vector2 movementDirection = movementVector.normalized;
+                RaycastHit2D hit = Physics2D.Raycast(previousPosition, movementDirection, movementDistance + raycastDistance, wallMask);
+
+                if (hit.collider != null)
+                {
+                    float dotProduct = Vector2.Dot(movementDirection, hit.normal);
+
+                    // Draw hit point (yellow)
+                    Gizmos.color = Color.yellow;
+                    Gizmos.DrawWireSphere(hit.point, 0.15f);
+
+                    // Draw the surface normal (green)
+                    Gizmos.color = Color.green;
+                    Gizmos.DrawLine(hit.point, hit.point + hit.normal * 1.0f);
+                    Gizmos.DrawWireSphere(hit.point + hit.normal * 1.0f, 0.1f);
+
+                    // Draw the reflected direction (red if valid, orange if invalid)
+                    Vector2 reflectedDirection = Vector2.Reflect(movementDirection, hit.normal);
+                    Gizmos.color = (dotProduct < -0.01f) ? Color.red : new Color(1f, 0.5f, 0f);
+                    Gizmos.DrawLine(hit.point, hit.point + reflectedDirection * 1.0f);
+                    Gizmos.DrawWireSphere(hit.point + reflectedDirection * 1.0f, 0.1f);
+
+                    // Draw labels
+                    #if UNITY_EDITOR
+                    UnityEditor.Handles.Label(hit.point + hit.normal * 1.0f, $"Normal\ndot:{dotProduct:F2}");
+                    UnityEditor.Handles.Label(hit.point + reflectedDirection * 1.0f, "Reflected");
+                    #endif
+                }
+            }
+        }
+
+        // Draw overlap detection radius (cyan wireframe)
+        Gizmos.color = Color.cyan;
+        Gizmos.DrawWireSphere(transform.position, overlapDetectionRadius);
     }
 
 }
