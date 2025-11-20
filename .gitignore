@@ -3,6 +3,8 @@
 # Unwanted assets
 /[Aa]ssets/TilePalettes
 /[Aa]ssets/External
+/[Aa]ssets/TextMesh Pro
+/[Aa]ssets/Animation
 
 # Unity generated files
 [Ll]ibrary/

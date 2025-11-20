@@ -12,8 +12,8 @@ TagManager:
   - Water
   - UI
   - Walls
-  - 
-  - 
+  - Enemy
+  - Ladder
   - 
   - 
   - 
@@ -40,6 +40,9 @@ TagManager:
   m_SortingLayers:
   - name: Default
     uniqueID: 0
+    locked: 0
+  - name: Foreground
+    uniqueID: 2887640865
     locked: 0
   m_RenderingLayers:
   - Default

@@ -1,4 +1,5 @@
 using UnityEngine;
+using System.Collections;
 using System.Collections.Generic;
 
 public enum WaveType
@@ -19,6 +20,11 @@ public class Wave : MonoBehaviour
     [Header("Wave Type")]
     [SerializeField] private WaveType waveType = WaveType.Constructive;
 
+    [Header("Stage Configuration")]
+    [SerializeField] private float[] amplitudeStages = { 0.5f, 1f, 1.5f, 2f }; // 4 discrete stages
+    [SerializeField] private float[] wavelengthStages = { 10f, 10f, 10f, 10f }; // 4 wavelengths
+    [SerializeField] private float[] damagePerStage = { 10f, 20f, 30f, 50f }; // Damage for each stage (0-3)
+
     [Header("Interference Settings")]
     [SerializeField] private float overlapDetectionRadius = 1.5f; // Overlap circle radius
     [SerializeField] private Color constructiveColor = Color.green;
@@ -26,9 +32,23 @@ public class Wave : MonoBehaviour
     [SerializeField] private Color conWaveColor = Color.cyan;
     [SerializeField] private Color deWaveColor = Color.magenta;
 
+    [Header("Wave Decay")]
+    [SerializeField] private float maxTravelDistance = 20f; // Distance before wave fully decays
+    [SerializeField] private float minAmplitudeThreshold = 0.1f; // Destroy wave below this amplitude
+    [SerializeField] private bool decayOverDistance = true; // Enable distance-based decay
+    [SerializeField] private bool decayOnBounce = true; // Lose amplitude on wall bounces
+    [SerializeField] private float bounceDecayAmount = 0.15f; // Amplitude lost per bounce
+    [SerializeField] private float fadeOutDuration = 0.3f; // Time to fade trail before destroying
+
     private float startTime;
-    private LayerMask wallLayerMask;
+    private LayerMask wallLayerMask; // Layer mask for walls
     private Vector2 previousPosition; // Track previous frame position for swept collision
+    private Vector2 spawnPosition; // Track where wave was created
+    private float initialAmplitude; // Store initial amplitude for decay calculation
+    private int bounceCount = 0;
+    private bool isFadingOut = false;
+    private float fadeOutStartTime;
+    private float initialTrailWidth;
 
     // Interference state
     private static List<Wave> allWaves = new List<Wave>();
@@ -66,16 +86,10 @@ public class Wave : MonoBehaviour
         // Auto-find the wave child if not assigned
         if (waveChild == null && transform.childCount > 0)
         {
-            waveChild = transform.GetChild(0);
+            waveChildTrailRenderer = transform.GetComponentInChildren<TrailRenderer>();
+            waveChild = waveChildTrailRenderer.transform;
         }
 
-        // Get the wave child's trail renderer
-        if (waveChild != null)
-        {
-            waveChildTrailRenderer = waveChild.GetComponent<TrailRenderer>();
-        }
-
-        // Set up the wall layer mask
         wallLayerMask = LayerMask.GetMask("Walls");
 
         startTime = Time.time;
@@ -98,7 +112,32 @@ public class Wave : MonoBehaviour
         // Initialize previous position
         previousPosition = transform.position;
 
-        transform.Find("EntranceEffect").SetParent(null);
+        // Initialize decay tracking
+        spawnPosition = transform.position;
+        initialAmplitude = amplitude;
+
+        // Store initial trail width for fade out
+        if (waveChildTrailRenderer != null)
+        {
+            initialTrailWidth = waveChildTrailRenderer.widthMultiplier;
+        }
+
+        // Set entrance effect color and detach it
+        Transform entranceEffect = transform.Find("EntranceEffect");
+        if (entranceEffect != null)
+        {
+            // Get the particle system and set its color based on wave type
+            ParticleSystem entranceParticles = entranceEffect.GetComponent<ParticleSystem>();
+            if (entranceParticles != null)
+            {
+                var main = entranceParticles.main;
+                Color effectColor = (waveType == WaveType.Constructive) ? conWaveColor : deWaveColor;
+                main.startColor = effectColor;
+            }
+
+            // Detach from parent
+            entranceEffect.SetParent(null);
+        }
     }
 
     void OnDestroy()
@@ -109,11 +148,24 @@ public class Wave : MonoBehaviour
 
     void Update()
     {
+        // Handle fade out animation
+        if (isFadingOut)
+        {
+            UpdateFadeOut();
+            return; // Don't do normal movement/collision during fade
+        }
+
         // Store position before moving, then check collisions after
         MoveRoot();
         CheckForWallAhead();
         CheckForInterference();
         UpdateInterferenceAnimation();
+
+        // Apply distance-based decay
+        if (decayOverDistance)
+        {
+            ApplyDistanceDecay();
+        }
 
         if (waveChild != null)
         {
@@ -161,6 +213,23 @@ public class Wave : MonoBehaviour
 
                     // Update previous position to prevent double-bouncing
                     previousPosition = transform.position;
+
+                    // Apply bounce decay
+                    if (decayOnBounce)
+                    {
+                        bounceCount++;
+                        float newAmplitude = amplitude - bounceDecayAmount;
+
+                        if (newAmplitude <= minAmplitudeThreshold)
+                        {
+                            Debug.Log($"Wave destroyed after {bounceCount} bounces");
+                            StartFadeOut();
+                            return;
+                        }
+
+                        amplitude = newAmplitude;
+                        Debug.Log($"Wave bounced! Amplitude reduced to {amplitude:F2}");
+                    }
                 }
             }
         }
@@ -333,6 +402,63 @@ public class Wave : MonoBehaviour
         }
     }
 
+    private void ApplyDistanceDecay()
+    {
+        // Calculate distance traveled from spawn point
+        float distanceTraveled = Vector2.Distance(spawnPosition, transform.position);
+
+        // Calculate decay percentage based on distance
+        float decayPercentage = Mathf.Clamp01(distanceTraveled / maxTravelDistance);
+
+        // Calculate target amplitude (lerp from initial to minimum threshold)
+        float targetAmplitude = Mathf.Lerp(initialAmplitude, minAmplitudeThreshold, decayPercentage);
+
+        // Only reduce amplitude, never increase it
+        if (targetAmplitude < amplitude)
+        {
+            amplitude = targetAmplitude;
+        }
+
+        // Destroy wave if amplitude is too low
+        if (amplitude <= minAmplitudeThreshold)
+        {
+            Debug.Log($"Wave decayed after traveling {distanceTraveled:F2} units");
+            StartFadeOut();
+        }
+    }
+
+    private void StartFadeOut()
+    {
+        if (isFadingOut) return; // Already fading
+
+        isFadingOut = true;
+        fadeOutStartTime = Time.time;
+    }
+
+    private void UpdateFadeOut()
+    {
+        float fadeProgress = (Time.time - fadeOutStartTime) / fadeOutDuration;
+
+        if (waveChildTrailRenderer != null)
+        {
+            // Lerp trail width to 0
+            waveChildTrailRenderer.widthMultiplier = Mathf.Lerp(initialTrailWidth, 0f, fadeProgress);
+        }
+
+        // Also fade the waveChild scale
+        if (waveChild != null)
+        {
+            float scale = Mathf.Lerp(1f, 0f, fadeProgress);
+            waveChild.localScale = new Vector3(waveChild.localScale.x, scale, waveChild.localScale.z);
+        }
+
+        // Destroy when fade is complete
+        if (fadeProgress >= 1f)
+        {
+            Destroy(gameObject);
+        }
+    }
+
     private void UpdateTrailColorForWaveType()
     {
         if (waveChildTrailRenderer == null)
@@ -354,6 +480,46 @@ public class Wave : MonoBehaviour
             new GradientAlphaKey[] { new GradientAlphaKey(1.0f, 0.0f), new GradientAlphaKey(0.0f, 1.0f) }
         );
         waveChildTrailRenderer.colorGradient = gradient;
+    }
+
+    public float GetAmplitude()
+    {
+        return amplitude;
+    }
+
+    public WaveType GetWaveType()
+    {
+        return waveType;
+    }
+
+    public float[] GetAmplitudeStages()
+    {
+        return amplitudeStages;
+    }
+
+    public float[] GetWavelengthStages()
+    {
+        return wavelengthStages;
+    }
+
+    public float[] GetDamagePerStage()
+    {
+        return damagePerStage;
+    }
+
+    public int GetStageFromAmplitude(float amp)
+    {
+        // Find which stage this amplitude corresponds to
+        for (int i = amplitudeStages.Length - 1; i >= 0; i--)
+        {
+            if (amp >= amplitudeStages[i])
+            {
+                Debug.Log($"[Wave.GetStageFromAmplitude] amp={amp:F2}, amplitudeStages[{i}]={amplitudeStages[i]:F2}, returning stage {i}");
+                return i;
+            }
+        }
+        Debug.Log($"[Wave.GetStageFromAmplitude] amp={amp:F2}, no stage found, returning 0");
+        return 0;
     }
 
     void OnDrawGizmos()

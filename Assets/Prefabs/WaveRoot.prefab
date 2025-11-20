@@ -172,6 +172,7 @@ Transform:
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 4088789485481145861}
+  - {fileID: 662861685475352081}
   - {fileID: 328775399196098118}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
@@ -188,15 +189,36 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   dx: 10
-  amplitude: 5
+  amplitude: 2
   raycastDistance: 0.5
   frequency: 2
   waveType: 0
+  amplitudeStages:
+  - 0.5
+  - 1
+  - 1.5
+  - 2
+  wavelengthStages:
+  - 10
+  - 10
+  - 10
+  - 10
+  damagePerStage:
+  - 10
+  - 20
+  - 30
+  - 50
   overlapDetectionRadius: 1.5
   constructiveColor: {r: 0, g: 1, b: 0, a: 1}
   destructiveColor: {r: 1, g: 0, b: 0, a: 1}
   conWaveColor: {r: 0, g: 1, b: 1, a: 1}
   deWaveColor: {r: 1, g: 0, b: 1, a: 1}
+  maxTravelDistance: 20
+  minAmplitudeThreshold: 0.1
+  decayOverDistance: 0
+  decayOnBounce: 1
+  bounceDecayAmount: 0.3
+  fadeOutDuration: 0.3
   interferenceDuration: 0.5
   interferenceSlowSpeed: 2
 --- !u!61 &5808453543928705705
@@ -5220,3 +5242,82 @@ MonoBehaviour:
   - {x: 0.5, y: -0.5, z: 0}
   - {x: 0.5, y: 0.5, z: 0}
   - {x: -0.5, y: 0.5, z: 0}
+--- !u!1 &7354816022860047983
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 662861685475352081}
+  - component: {fileID: 4642008036713066347}
+  - component: {fileID: 9097903081326521961}
+  m_Layer: 0
+  m_Name: Attack
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &662861685475352081
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7354816022860047983}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 7480589193880741647}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!50 &4642008036713066347
+Rigidbody2D:
+  serializedVersion: 5
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7354816022860047983}
+  m_BodyType: 1
+  m_Simulated: 1
+  m_UseFullKinematicContacts: 0
+  m_UseAutoMass: 0
+  m_Mass: 1
+  m_LinearDamping: 0
+  m_AngularDamping: 0.05
+  m_GravityScale: 0
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_Interpolate: 0
+  m_SleepingMode: 1
+  m_CollisionDetection: 1
+  m_Constraints: 0
+--- !u!114 &9097903081326521961
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7354816022860047983}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4b14d54eedde4784289606c417803673, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  wave: {fileID: 0}
+  slashFX: {fileID: 8762484417910572482, guid: a243997e883c7184692afdded263dd5f, type: 3}
+  slashDelay: 0
+  hitCooldown: 0.5
+  amplitudeReductionPerHit: 0.5
+  damagePopupPrefab: {fileID: 6908402145871562135, guid: 617c78d9419f143429b458ed0989f4f5, type: 3}
+  popupOffset: {x: -30, y: 30, z: 0}
